@@ -1,4 +1,4 @@
-"""Metrics of decision models on a benchmark file, and the end-to-end comparison with baselines.
+"""Metrics of decision models on a benchmark file.
 
 Within the options (the benchmark question): Acc@1, Acc@5, MRR, NLL and ECE of the
 distribution over the K options. A failed request counts as wrong, with a uniform
@@ -6,18 +6,40 @@ distribution.
 
 End to end (the original next-location task): the "none of these" option is discarded,
 the remaining places are ranked by their probability, and a decision whose true place is
-not among the options is a miss at every rank. Ties count in expectation, as for the
-baselines (mobsys1/baselines.py), so the two can be compared on the same decisions.
+not among the options is a miss at every rank. Places with equal probability are ordered
+at random, and the metrics are their expected value over that order.
 """
 from __future__ import annotations
+
+import math
 
 import numpy as np
 import pandas as pd
 
-from mobsys1.baselines import TOP_K, expected_metrics, rank_interval
 from mobsys1.openrouter import parse_options
 
+TOP_K = (1, 5, 10)
 E2E = [f"acc@{k}" for k in TOP_K] + ["mrr"]
+
+
+def rank_interval(scores: np.ndarray, target: int | None) -> tuple[float, float]:
+    """(places scored above the target, places tied with it, the target included).
+    A target that is not ranked (None) is a miss, (inf, 1)."""
+    if target is None:
+        return math.inf, 1.0
+    return float((scores > scores[target]).sum()), float((scores == scores[target]).sum())
+
+
+def expected_metrics(above, tied, ks=TOP_K) -> pd.DataFrame:
+    """Expected Acc@k and reciprocal rank when ties are ordered uniformly at random."""
+    above, tied = np.asarray(above, float), np.asarray(tied, float)
+    miss = ~np.isfinite(above)
+    out = {f"acc@{k}": np.where(miss, 0.0, np.clip((k - np.where(miss, 0, above)) / tied, 0.0, 1.0)) for k in ks}
+    rr = np.zeros(len(above))
+    for i in np.flatnonzero(~miss):
+        a, t = above[i], int(tied[i])
+        rr[i] = np.sum(1.0 / (a + np.arange(1, t + 1))) / t
+    return pd.DataFrame({**out, "mrr": rr})
 
 
 def decision_rows(bench: pd.DataFrame, preds: dict[str, dict], options_header: str, null_label: str
@@ -82,10 +104,3 @@ def summarize(d: pd.DataFrame, n_boot: int = 0, seed: int = 1, level: float = 0.
             out[f"{name}_lo"], out[f"{name}_hi"] = float(lo[j]), float(hi[j])
     return out
 
-
-def baseline_summary(df: pd.DataFrame, ids: pd.Index | None = None) -> pd.DataFrame:
-    """End-to-end metrics of every baseline, on `ids` when given."""
-    if ids is not None:
-        df = df[df["id"].isin(ids)]
-    g = df.groupby("model")
-    return g[E2E].mean().add_prefix("e2e_").assign(n=g.size()).reset_index()

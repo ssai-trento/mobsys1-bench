@@ -1,10 +1,9 @@
 """Command line.
 
   mobsys1 split      raw files -> sessions and train/test split, one Parquet per source
-  mobsys1 baselines  untrained baselines on the original task (every location)
   mobsys1 download   benchmark Parquet files from the Hugging Face Hub
   mobsys1 run        decision models on a benchmark file through OpenRouter
-  mobsys1 evaluate   metrics of every model with predictions, plus the baselines end to end
+  mobsys1 evaluate   metrics of every model with predictions, within the options and end to end
 """
 from __future__ import annotations
 
@@ -14,7 +13,7 @@ import sys
 
 import pandas as pd
 
-from mobsys1 import baselines, evaluate, hub, openrouter
+from mobsys1 import evaluate, hub, openrouter
 from mobsys1.config import benchmark_config, models_config, path, slug
 from mobsys1.decisions import decision_table
 from mobsys1.loaders import load_source
@@ -60,29 +59,6 @@ def cmd_split(a) -> None:
         d.to_parquet(path(cfg, "splits") / f"{t}_decisions.parquet", index=False)
         print(f"[split] {t}: {len(d)} decisions " + json.dumps(d["source"].value_counts().to_dict()))
     (path(cfg, "splits") / "stats.json").write_text(json.dumps(stats, indent=2))
-
-
-def cmd_baselines(a) -> None:
-    cfg = benchmark_config(a.config)
-    bcfg = cfg["baselines"]
-    specs = [m for m in bcfg["models"] if not a.models or m["name"] in a.models]
-    for t in a.tasks or list(cfg["tasks"]):
-        frames = []
-        for c in cfg["tasks"][t]:
-            print(f"[baselines] {t}: {c['source']}", flush=True)
-            frames.append(baselines.evaluate_source(
-                t, c["source"], records(cfg, c["source"]), cfg["sources"][c["source"]], specs,
-                int(cfg.get("hour_bins", 24)), int(bcfg.get("hour_window", 1)), c.get("targets", "last")))
-        df = pd.concat(frames, ignore_index=True)
-        out = path(cfg, "results") / "baselines" / f"{t}.parquet"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        df.to_parquet(out, index=False)
-        n = df["id"].nunique()
-        print(f"== {t}: {n} decisions, target in the vocabulary "
-              f"{df.drop_duplicates('id')['in_vocab'].mean():.3f}, mean vocabulary "
-              f"{df.drop_duplicates('id')['vocab'].mean():.0f}")
-        print(evaluate.baseline_summary(df).sort_values("e2e_acc@1", ascending=False)
-              .round(3).to_string(index=False))
 
 
 def cmd_download(a) -> None:
@@ -132,22 +108,15 @@ def cmd_evaluate(a) -> None:
                                        mcfg["null_label"])
             if len(d):
                 m = by_slug.get(f.stem, f.stem)
-                rows.append({"model": names.get(m, m), "kind": "decision model",
-                             **evaluate.summarize(d, a.bootstrap)})
-        bfile = path(cfg, "results") / "baselines" / f"{t}.parquet"
-        if bfile.exists():
-            b = evaluate.baseline_summary(pd.read_parquet(bfile), pd.Index(bench["id"]))
-            labels = {m["name"]: m.get("label", m["name"]) for m in cfg["baselines"]["models"]}
-            b["model"] = b["model"].map(lambda m: labels.get(m, m))
-            rows += [{"kind": "baseline", **r} for r in b.to_dict("records")]
+                rows.append({"model": names.get(m, m), **evaluate.summarize(d, a.bootstrap)})
         if not rows:
-            print(f"[evaluate] {t}: no predictions or baseline results yet")
+            print(f"[evaluate] {t}: no predictions yet")
             continue
-        df = pd.DataFrame(rows).sort_values(["kind", "e2e_acc@1"], ascending=[False, False])
+        df = pd.DataFrame(rows).sort_values("e2e_acc@1", ascending=False)
         out = path(cfg, "results") / f"{t}_summary.csv"
         out.parent.mkdir(parents=True, exist_ok=True)
         df.to_csv(out, index=False)
-        cols = [c for c in ["model", "kind", "n", "errors", "acc@1", "acc@5", "mrr", "nll", "ece", "e2e_acc@1",
+        cols = [c for c in ["model", "n", "errors", "acc@1", "acc@5", "mrr", "nll", "ece", "e2e_acc@1",
                             "e2e_acc@5", "e2e_acc@10", "e2e_mrr", "cost_usd"] if c in df]
         print(f"== {t} ({out})\n" + df[cols].round(3).to_string(index=False))
 
@@ -163,11 +132,6 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--tasks", nargs="*", help="tasks whose sources to split (default all)")
     p.add_argument("--sources", nargs="*", help="sources to split (default those of --tasks)")
     p.set_defaults(fn=cmd_split)
-
-    p = sub.add_parser("baselines", help="baselines on the original task, every location")
-    p.add_argument("--tasks", nargs="*")
-    p.add_argument("--models", nargs="*", help="baseline names (default all in the config)")
-    p.set_defaults(fn=cmd_baselines)
 
     p = sub.add_parser("download", help="benchmark files from the Hugging Face Hub")
     p.add_argument("--tasks", nargs="*", help="default every file listed under hub.files")

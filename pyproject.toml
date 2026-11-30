@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mobsys1-bench"
 version = "0.1.0"
-description = "MobSys1-Bench: System One decision models and untrained baselines on next-location prediction."
+description = "MobSys1-Bench: System One decision models on next-location prediction."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

@@ -10,10 +10,10 @@ This repository contains
 
 1. **session extraction and the train/test split** of the raw mobility data (Foursquare
    NYC and Tokyo check-ins, YJMob100K grid traces),
-2. **untrained baselines** scored on the original next-location task, over every location,
-3. a **runner** that downloads the benchmark files from the Hugging Face Hub and queries
+2. a **runner** that downloads the benchmark files from the Hugging Face Hub and queries
    decision models through the OpenRouter Decisions API, and
-4. an **evaluation** that puts decision models and baselines on the same end-to-end scale.
+3. an **evaluation** of the models within the options and on the original next-location
+   task.
 
 | Benchmark file | Source | Decisions |
 |---|---|---|
@@ -82,7 +82,7 @@ correct answer is the option "New / Other unseen location".
 
 ## Sessions and train/test split
 
-The baselines and the split need the original data in `data/raw/`.
+The split needs the original data in `data/raw/`.
 
 | Source | File | Where to get it |
 |---|---|---|
@@ -118,46 +118,6 @@ locations, sessions, records and targets per split.
   session's last record and the context shows the session's earlier records.
   `targets: all` in a task takes every record but the first instead, as DeepMove does.
 
-## Baselines
-
-```bash
-mobsys1 baselines
-```
-
-Each baseline scores every location of the source for every decision, i.e. the places of
-the training split (all users) and the places the user visited later, before the target. A
-target never observed before counts as a miss. Locations with equal scores are ordered at
-random, and the metrics are their expected value over that order. What a baseline knows
-about the user is everything observed before the target, i.e. the training split plus the
-user's earlier test records. Popularity comes from the training split of all users only.
-
-| Baseline | Score of a location ℓ |
-|---|---|
-| Frequency at hour | visits to ℓ within ±1 h of the query hour + λ · visits to ℓ + ε |
-| Markov | transitions from the current place to ℓ + λ · visits to ℓ + ε |
-| Frequency | visits to ℓ + ε |
-| Recency | exp(−hours since the last visit to ℓ / τ) + ε |
-| Nearest | 1 / (distance + ε) |
-| Gravity | (share of all visits at this hour that go to ℓ + s) / (distance + ε)^β |
-| Uniform | constant |
-
-Hyperparameters are in `configs/benchmark.yaml` (`baselines`). The command writes
-`results/baselines/<task>.parquet`, with one row per (decision, baseline) holding the number of
-locations above the target, the number tied with it, and the expected Acc@1, Acc@5, Acc@10
-and MRR. It should print the following.
-
-| Acc@1 | MobSys1-Semantic | MobSys1-Geo |
-|---|---|---|
-| Frequency at hour | 0.235 | 0.471 |
-| Markov | 0.219 | 0.443 |
-| Frequency | 0.199 | 0.360 |
-| Recency | 0.098 | 0.000 |
-| Nearest | 0.089 | 0.000 |
-| Gravity | 0.078 | 0.008 |
-
-On YJMob100K, recency and distance put the current cell first, and a session never stays in
-the same cell, so their Acc@1 is zero.
-
 ## Evaluation
 
 ```bash
@@ -165,27 +125,26 @@ mobsys1 evaluate --tasks l1_sem --bootstrap 1000
 ```
 
 For every model with predictions, `evaluate` reports two kinds of metrics and writes them to
-`results/<task>_summary.csv`, together with the baselines of `results/baselines/`.
+`results/<task>_summary.csv`.
 
 - **Within the options.** Acc@1, Acc@5, MRR, NLL and ECE (10 bins) of the distribution over
   the K options. A failed request counts as wrong, with a uniform distribution.
 - **End to end**, on the original task (`e2e_*`). The "new or other" option is discarded and
   the remaining places are ranked by their probability. A decision whose true place is not
-  among the options is a miss at every rank. Ties count in expectation, as for the
-  baselines, so the two are compared on the same decisions. A decision model's end-to-end
-  accuracy is bounded by how often the true place is an option.
+  among the options is a miss at every rank. Places with equal probability count in
+  expectation over a random order. A decision model's end-to-end accuracy is bounded by how
+  often the true place is an option.
 
 `--bootstrap N` adds 95% percentile intervals over decisions for every metric.
 
 ## Layout
 
 ```
-configs/benchmark.yaml   sources, session rules, split, decision points, baselines
+configs/benchmark.yaml   sources, session rules, split, decision points
 configs/models.yaml      Hugging Face files, Decisions API request, decision models
 mobsys1/loaders.py       raw files to one record frame (check-ins, grid traces)
 mobsys1/sessions.py      DeepMove sessions, day sessions, train/test split
 mobsys1/decisions.py     targets and decision ids
-mobsys1/baselines.py     features over every location, scorers, expected metrics
 mobsys1/hub.py           download from the Hugging Face Hub
 mobsys1/openrouter.py    Decisions API client, requests from benchmark rows, resumable runs
 mobsys1/evaluate.py      metrics within the options and end to end
@@ -204,7 +163,6 @@ The tests run on generated check-ins and grid traces. They cover
 - sessions against a port of DeepMove's loop, over several rule sets and record orders,
 - the day split and stay merging,
 - decision targets (one per test session, or all but the first record),
-- every baseline feature against a brute-force recount of the records before the target,
 - expected metrics under ties against simulated random tie-breaking,
 - requests built from the candidates text, for any K and for letter or number keys,
 - answer parsing, retries, resuming, the budget stop and failed requests, against a fake API,

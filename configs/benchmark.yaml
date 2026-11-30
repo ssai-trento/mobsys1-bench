@@ -1,4 +1,4 @@
-# MobSys1-Bench: data sources, sessions, train/test split, decision points and baselines.
+# MobSys1-Bench: data sources, sessions, train/test split and decision points.
 # Source names (nyc, tky, yjmob) are only keys. Add or rename sources and list them in `tasks`.
 
 seed: 20261120
@@ -8,8 +8,6 @@ paths:
   splits: data/splits        # one Parquet per source: kept records with session and split
   benchmark: data/benchmark  # Parquet files downloaded from the Hugging Face Hub
   results: results
-
-hour_bins: 24                # resolution of time-of-day counts
 
 # Session rules, used by `split: {type: sessions, preset: <name>}`. Keys and comparisons
 # follow DeepMove (mobsys1/sessions.py documents each one).
@@ -75,17 +73,3 @@ tasks:
     - {source: tky, targets: last}
   l1_geo:
     - {source: yjmob, targets: last}
-
-# Untrained baselines on the original task: each ranks every location of the source.
-# name: scorer in mobsys1/baselines.py (SCORERS). label: display name.
-# The score of a location uses only what was observed before the target (see README).
-baselines:
-  hour_window: 1             # +/- hour bins counted as "at this hour"
-  models:
-    - {name: frequency_at_hour, label: Frequency at hour, params: {lam: 0.1, eps: 0.1}}
-    - {name: markov, label: Markov, params: {lam: 0.1, eps: 0.1}}
-    - {name: frequency, label: Frequency, params: {eps: 0.1}}
-    - {name: recency, label: Recency, params: {tau_h: 24.0, eps: 0.001}}
-    - {name: nearest, label: Nearest, params: {eps_km: 0.25}}
-    - {name: gravity, label: Gravity, params: {beta: 1.0, eps_km: 0.25, smoothing: 0.1}}
-    - {name: uniform, label: Uniform, params: {}}

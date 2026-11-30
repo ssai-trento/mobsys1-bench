@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mobsys1.evaluate import decision_rows, ece, summarize
+from mobsys1.evaluate import decision_rows, ece, expected_metrics, rank_interval, summarize
 
 NULL = "New / Other unseen location"
 
@@ -65,3 +65,23 @@ def test_bootstrap_interval_contains_estimate():
     s = summarize(decision_rows(b, preds, "Options:", NULL), n_boot=200)
     for m in ["acc@1", "mrr", "nll", "ece", "e2e_acc@1"]:
         assert s[f"{m}_lo"] <= s[m] <= s[f"{m}_hi"]
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_expected_metrics_match_random_tie_breaking(seed):
+    rng = np.random.default_rng(seed)
+    n = int(rng.integers(1, 40))
+    scores = rng.integers(0, int(rng.integers(1, 6)), n).astype(float)   # many ties
+    t = int(rng.integers(0, n))
+    above, tied = rank_interval(scores, t)
+    exp = expected_metrics([above], [tied], ks=(1, 3, 10)).iloc[0]
+    sims = []
+    for _ in range(4000):
+        rank = 1 + int(np.nonzero(np.lexsort((rng.random(n), -scores)) == t)[0][0])
+        sims.append([rank <= 1, rank <= 3, rank <= 10, 1 / rank])
+    np.testing.assert_allclose(exp.to_numpy(), np.mean(sims, 0), atol=0.03)
+
+
+def test_unranked_target_is_a_miss():
+    m = expected_metrics(*zip(rank_interval(np.ones(5), None))).iloc[0]
+    assert (m == 0).all()
