@@ -1,0 +1,91 @@
+# MobSys1-Bench: data sources, sessions, train/test split, decision points and baselines.
+# Source names (nyc, tky, yjmob) are only keys. Add or rename sources and list them in `tasks`.
+
+seed: 20261120
+
+paths:
+  raw: data/raw              # original files (see README, "Raw data")
+  splits: data/splits        # one Parquet per source: kept records with session and split
+  benchmark: data/benchmark  # Parquet files downloaded from the Hugging Face Hub
+  results: results
+
+hour_bins: 24                # resolution of time-of-day counts
+
+# Session rules, used by `split: {type: sessions, preset: <name>}`. Keys and comparisons
+# follow DeepMove (mobsys1/sessions.py documents each one).
+session_presets:
+  deepmove:                  # Feng et al., WWW 2018, codes/sparse_traces.py defaults
+    trace_min: 10            # users with more than 10 records
+    global_visit: 10         # venues with more than 10 check-ins, or visited more than once by the user
+    hour_gap: 72             # a new session after a gap of more than 72 h ...
+    session_max: 10          # ... or when the session already has more than 10 records
+    min_gap: 10              # a record at most 10 min after the previous one is dropped
+    session_min: 5           # sessions with at least 5 records
+    sessions_min: 5          # users with at least 5 sessions
+    train_split: 0.8         # per user, the first 80% of the sessions train, the rest test
+    order: time              # time (UTC order per user) | file (raw file order)
+
+# track: semantic = check-ins with venue ids and lat/lon (haversine distances)
+#        geo      = gridded (day, slot, x, y) traces (euclidean distance times cell_km)
+sources:
+  nyc:
+    dataset: foursquare_nyc
+    track: semantic
+    file: dataset_TSMC2014_NYC.txt
+    reader: {sep: "\t", header: null, encoding: latin-1}
+    names: [user_id, venue_id, venue_category_id, venue_category_name, lat, lon, tz_offset_min, utc_time]
+    columns: {user_id: user_id, loc_id: venue_id, category: venue_category_name,
+              lat: lat, lon: lon, time: utc_time, tz_offset_min: tz_offset_min}
+    time_format: "%a %b %d %H:%M:%S %z %Y"
+    split: {type: sessions, preset: deepmove}
+  tky:
+    dataset: foursquare_tky
+    track: semantic
+    file: dataset_TSMC2014_TKY.txt
+    reader: {sep: "\t", header: null, encoding: latin-1}
+    names: [user_id, venue_id, venue_category_id, venue_category_name, lat, lon, tz_offset_min, utc_time]
+    columns: {user_id: user_id, loc_id: venue_id, category: venue_category_name,
+              lat: lat, lon: lon, time: utc_time, tz_offset_min: tz_offset_min}
+    time_format: "%a %b %d %H:%M:%S %z %Y"
+    split: {type: sessions, preset: deepmove}
+  yjmob:
+    dataset: yjmob100k
+    track: geo
+    file: yjmob100k-dataset1.csv.gz
+    reader: {sep: ",", header: 0}
+    columns: {user_id: uid, day: d, slot: t, x: x, y: y}
+    slots_per_day: 48
+    day0_dow: 0              # weekday of day 0 (Monday = 0)
+    missing_coord: 999       # masked cells
+    cell_km: 0.5
+    loc_id_template: "{x}_{y}"
+    max_users: 3000          # deterministic user sample (null = every user)
+    chunk_rows: 5000000
+    min_records_per_user: 20
+    # One session per user-day. Consecutive records in the same cell are one stay, so a
+    # session is the day's sequence of moves. The first 80% of the days train.
+    split: {type: day_sessions, history_frac: 0.8, merge_stays: true}
+
+# Decision points. Each component takes the test sessions of one source.
+#   targets: last -> one decision per test session with at least two records, its last record
+#            all  -> every record of a test session except its first (as in DeepMove)
+tasks:
+  l1_sem:
+    - {source: nyc, targets: last}
+    - {source: tky, targets: last}
+  l1_geo:
+    - {source: yjmob, targets: last}
+
+# Untrained baselines on the original task: each ranks every location of the source.
+# name: scorer in mobsys1/baselines.py (SCORERS). label: display name.
+# The score of a location uses only what was observed before the target (see README).
+baselines:
+  hour_window: 1             # +/- hour bins counted as "at this hour"
+  models:
+    - {name: frequency_at_hour, label: Frequency at hour, params: {lam: 0.1, eps: 0.1}}
+    - {name: markov, label: Markov, params: {lam: 0.1, eps: 0.1}}
+    - {name: frequency, label: Frequency, params: {eps: 0.1}}
+    - {name: recency, label: Recency, params: {tau_h: 24.0, eps: 0.001}}
+    - {name: nearest, label: Nearest, params: {eps_km: 0.25}}
+    - {name: gravity, label: Gravity, params: {beta: 1.0, eps_km: 0.25, smoothing: 0.1}}
+    - {name: uniform, label: Uniform, params: {}}

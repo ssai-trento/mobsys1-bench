@@ -1,0 +1,57 @@
+# Benchmark files on the Hugging Face Hub and the decision models run through OpenRouter.
+
+hub:
+  repo_id: ssai-trento/mobsys1-bench      # dataset repository
+  revision: main
+  files:                                   # task name -> path in the repository
+    l1_sem: l1_sem.parquet
+    l1_geo: l1_geo.parquet
+    l1_sem_k10: l1_sem_k10.parquet
+    l1_sem_k50: l1_sem_k50.parquet
+    l1_geo_k10: l1_geo_k10.parquet
+    l1_geo_k50: l1_geo_k50.parquet
+    ablation_order: ablation/order.parquet
+    ablation_naming: ablation/naming.parquet
+
+# OpenRouter Decisions API. One request per decision: `state` joins the context and query
+# columns, and a single `choice` question has one criterion per option of the candidates
+# column, keyed by the option key. The API returns a probability for every key.
+api:
+  url: https://openrouter.ai/api/alpha/decisions
+  timeout_s: 90
+  max_retries: 4
+  backoff_s: 2.0
+  workers: 8                # concurrent requests per model
+  prob_floor: 1.0e-6        # added to every probability before normalizing
+
+request:
+  question_key: next_location
+  state: "{context}\n\n{query}"
+  options_header: "Options:"
+  instructions: >-
+    Predict individual human mobility: given the person's routine, their most recent
+    movements and the current time and place, choose where the person will be at the
+    queried time among the candidate next locations.
+
+# The option that stands for "none of the listed places" (its text in the candidates column).
+null_label: "New / Other unseen location"
+
+# id: OpenRouter model id. name: display name.
+models:
+  - {id: google/gemini-decision-1, name: Gemini Decision 1}
+  - {id: perplexity/pplx-decider-v1.3:free, name: PPLX Decider v1.3}
+  - {id: perplexity/pplx-decider-flash-v1.3:free, name: PPLX Decider Flash v1.3}
+  - {id: liquid/d1.2-ultra, name: D1.2 Ultra}
+  - {id: liquid/d1.2, name: D1.2}
+  - {id: liquid/d1.1, name: D1.1}
+  - {id: nace-ai/drex-max-finance, name: Drex Max Finance}
+  - {id: microsoft/microsoft-decision-1.1, name: Microsoft Decision 1.1}
+  - {id: morph/reflex, name: Reflex}
+  - {id: cloudflare/clef, name: Clef}
+  - {id: openai/gpt-6-luna-decisions, name: GPT-6 Luna Decisions}
+  - {id: baseten/bison-1, name: Bison 1}
+  - {id: baseten/elephant-1, name: Elephant 1}
+  - {id: baseten/groundhog-1, name: Groundhog 1}
+  - {id: heygen/heygen-decision-1, name: HeyGen Decision 1}
+  - {id: typesafe/jev-1.14, name: Jev 1.14}
+  - {id: respan/span-02, name: Span 02}
